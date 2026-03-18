@@ -1,0 +1,32 @@
+# Python cache and virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local secrets and machine-specific config
+.env
+.env.local
+config/settings.local.json
+config/*.local.*
+config/secrets.*
+*.har
+*.htm
+*.html
+
+# Test and runtime artifacts
+.pytest_cache/
+htmlcov/
+.coverage
+logs/
+tmp/
+
+# Editor and OS noise
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
+
+# Build artifacts
+dist/
+build/
