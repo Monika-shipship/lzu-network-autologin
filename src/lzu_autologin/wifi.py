@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
+import locale
 import re
 import subprocess
 import time
@@ -23,11 +24,8 @@ class WifiManager:
             ["netsh", *args],
             check=check,
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
         )
-        return completed.stdout
+        return self._decode_netsh_output(completed.stdout)
 
     def current_state(self) -> WifiState:
         text = self._run_netsh("wlan", "show", "interfaces")
@@ -59,9 +57,14 @@ class WifiManager:
         text = self._run_netsh("wlan", "show", "profiles")
         profiles = set()
         for line in text.splitlines():
-            if "Profile" not in line or ":" not in line:
+            if ":" not in line:
                 continue
-            profiles.add(line.split(":", 1)[1].strip())
+            label, value = line.split(":", 1)
+            if "profile" not in label.lower():
+                continue
+            profile = value.strip()
+            if profile and profile != "<None>":
+                profiles.add(profile)
         return profiles
 
     def connect(self, profile_name: str, interface_name: str | None = None) -> None:
@@ -86,40 +89,48 @@ class WifiManager:
             state.ssid,
         )
         if state.ssid in target_profiles and (state.state or "").lower() == "connected":
-            self.logger.info("Already connected to target Wi-Fi: %s", state.ssid)
+            self.logger.info("当前已经连接到校园网 Wi-Fi：%s", state.ssid)
             return state
 
         visible = self.visible_ssids()
         saved = self.saved_profiles()
         candidates = [profile for profile in target_profiles if profile in visible and profile in saved]
+        visible_targets = [profile for profile in target_profiles if profile in visible]
         self.logger.debug("Visible SSIDs: %s", sorted(visible))
         self.logger.debug("Saved Wi-Fi profiles: %s", sorted(saved))
         self.logger.debug("Target Wi-Fi candidates: %s", candidates)
 
         if state.ssid and state.ssid not in target_profiles and not force_switch_wifi:
             self.logger.info(
-                "Connected to non-target Wi-Fi %s and force switch is disabled; keeping current connection.",
+                "当前连接的是非校园网 Wi-Fi：%s，且未开启强制切换，保持当前连接。",
                 state.ssid,
             )
             return state
 
+        if not visible_targets:
+            self.logger.info("当前没有发现目标校园网 Wi-Fi。")
+            return state
+
         if not candidates:
-            self.logger.info("No target campus Wi-Fi is currently visible.")
+            self.logger.info(
+                "已经看到校园网 Wi-Fi，但当前 Windows 没有保存对应的 Wi-Fi 配置。"
+                "请先手动连接一次。"
+            )
             return state
 
         profile = candidates[0]
-        self.logger.info("Trying to connect to campus Wi-Fi profile %s", profile)
+        self.logger.info("正在尝试连接校园网 Wi-Fi：%s", profile)
         self.connect(profile, state.interface_name)
 
         deadline = time.time() + timeout_seconds
         while time.time() < deadline:
             current = self.current_state()
             if current.ssid == profile and (current.state or "").lower() == "connected":
-                self.logger.info("Connected to %s", profile)
+                self.logger.info("已连接到 %s", profile)
                 return current
             time.sleep(retry_interval_seconds)
 
-        self.logger.warning("Timed out while connecting to %s", profile)
+        self.logger.warning("连接 %s 超时。", profile)
         return self.current_state()
 
     @staticmethod
@@ -129,3 +140,26 @@ class WifiManager:
             return None
         value = match.group(1).strip()
         return value or None
+
+    @staticmethod
+    def _decode_netsh_output(payload: bytes) -> str:
+        encodings = [
+            "utf-8",
+            "utf-16",
+            "utf-16le",
+            locale.getpreferredencoding(False) or "",
+            "mbcs",
+            "cp936",
+            "gbk",
+        ]
+        for encoding in encodings:
+            if not encoding:
+                continue
+            try:
+                text = payload.decode(encoding)
+            except (LookupError, UnicodeDecodeError):
+                continue
+            text = text.replace("\x00", "")
+            if "SSID" in text or "Profile" in text or "Name" in text or "State" in text:
+                return text
+        return payload.decode("utf-8", errors="replace").replace("\x00", "")

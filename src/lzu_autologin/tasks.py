@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import ctypes
 import base64
 from dataclasses import dataclass
 from pathlib import Path
+import re
 import subprocess
 
 from .paths import packaged_executable_path, repo_root
@@ -22,6 +24,13 @@ class TaskAction:
     @property
     def command_line(self) -> str:
         return subprocess.list2cmdline([self.execute, *self.arguments])
+
+
+def is_running_as_admin() -> bool:
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
 
 
 def build_task_action(config_path: Path) -> TaskAction:
@@ -104,8 +113,21 @@ def _run_windows_powershell(script: str) -> None:
         return
 
     detail = completed.stderr.strip() or completed.stdout.strip() or "Unknown PowerShell error"
+    detail = _clean_powershell_error(detail)
     raise RuntimeError(detail)
 
 
 def _escape_powershell(text: str) -> str:
     return text.replace("'", "''")
+
+
+def _clean_powershell_error(text: str) -> str:
+    cleaned = text.replace("_x000D__x000A_", "\n").replace("_x000D_", "\n")
+    cleaned = re.sub(r"^#<\s*CLIXML\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"</?Objs[^>]*>", "", cleaned)
+    cleaned = re.sub(r"</?Obj[^>]*>", "", cleaned)
+    cleaned = re.sub(r"</?S[^>]*>", "", cleaned)
+    cleaned = re.sub(r"</?TN[^>]*>", "", cleaned)
+    cleaned = re.sub(r"</?MS[^>]*>", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned or text.strip()

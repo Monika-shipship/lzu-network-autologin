@@ -49,6 +49,24 @@ class LoginResult:
     raw: dict
 
 
+def explain_login_error(raw: dict, fallback: str) -> str:
+    ecode = str(raw.get("ecode", "")).strip().upper()
+    if ecode == "E2531":
+        return (
+            "E2531: 用户不存在。当前账号格式没有被门户识别。"
+            "这通常表示邮箱账号或域名后缀填错了，而不是密码错误。"
+            "请先确认浏览器手动登录时实际使用的是哪个账号格式。"
+        )
+    return fallback
+
+
+def explain_login_success(raw: dict, fallback: str) -> str:
+    success_hint = str(raw.get("suc_msg", "")).strip().lower()
+    if success_hint == "login_ok":
+        return "登录成功。"
+    return fallback
+
+
 def _sencode(text: str, include_length: bool) -> list[int]:
     words: list[int] = []
     for index in range(0, len(text), 4):
@@ -295,7 +313,7 @@ class PortalClient:
         if status.online and current_username == self.config.base_username:
             return LoginResult(
                 success=True,
-                message=f"Already online as {status.username}",
+                message=f"当前已经在线，账号：{status.username}",
                 ip=status.ip,
                 raw=status.raw,
             )
@@ -304,8 +322,8 @@ class PortalClient:
             return LoginResult(
                 success=False,
                 message=(
-                    "Another portal session is already online "
-                    f"({status.username}); enable logout_existing_session to replace it."
+                    f"当前已有其他账号在线：{status.username}。"
+                    "如果要替换它，请启用 logout_existing_session。"
                 ),
                 ip=status.ip,
                 raw=status.raw,
@@ -313,7 +331,7 @@ class PortalClient:
 
         if status.online and self.config.logout_existing_session:
             existing_username = status.username or self.config.base_username
-            self.logger.info("Existing portal session detected for %s; logging out first.", existing_username)
+            self.logger.info("检测到当前设备已有在线账号：%s，先尝试下线后再重新登录。", existing_username)
             self.logout(existing_username, ip)
             time.sleep(1)
 
@@ -367,7 +385,10 @@ class PortalClient:
 
         success = raw.get("error") == "ok"
         message = raw.get("suc_msg") or raw.get("error_msg") or raw.get("error") or "Unknown response"
-        if not success:
+        if success:
+            message = explain_login_success(raw, message)
+        else:
+            message = explain_login_error(raw, message)
             try:
                 latest_status = self.get_status(ip)
                 self.logger.debug("post-login rad_user_info response: %s", latest_status.raw)

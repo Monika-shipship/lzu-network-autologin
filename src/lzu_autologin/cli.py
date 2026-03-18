@@ -4,6 +4,7 @@ import argparse
 from getpass import getpass
 import logging
 from logging.handlers import RotatingFileHandler
+import os
 from pathlib import Path
 import re
 import sys
@@ -11,7 +12,7 @@ import sys
 from .config import AppConfig, DEFAULT_WIFI_PROFILES, load_config, save_config
 from .paths import default_config_path, default_log_path
 from .portal import PortalClient
-from .tasks import build_task_action, install_scheduled_task, remove_scheduled_task
+from .tasks import build_task_action, install_scheduled_task, is_running_as_admin, remove_scheduled_task
 from .wifi import WifiManager
 
 DEFAULT_TASK_NAME = "LZU Auto Login"
@@ -147,13 +148,13 @@ def configure_command(args: argparse.Namespace) -> int:
     domain_default = args.domain or (existing.domain if existing else "@study")
     wifi_default = args.wifi or (existing.wifi_profiles if existing else list(DEFAULT_WIFI_PROFILES))
 
-    username = args.username or _prompt("学号", username_default)
+    username = args.username or _prompt("邮箱账号（例如 xiaoming2025）", username_default)
     if not username:
-        print("学号不能为空。", file=sys.stderr)
+        print("账号不能为空。", file=sys.stderr)
         return 1
 
-    domain = args.domain or _prompt("域名后缀", domain_default)
-    wifi_profiles = args.wifi or _prompt_list("优先连接的校园网名称（多个用逗号分隔）", wifi_default)
+    domain = args.domain or _prompt("域名后缀（默认 @study，一般不要改）", domain_default)
+    wifi_profiles = args.wifi or _prompt_list("优先连接的校园网名称（默认 iLZU,LZU，一般不用改）", wifi_default)
 
     password = args.password
     if password is None:
@@ -235,12 +236,13 @@ def run_command(args: argparse.Namespace) -> int:
 
     portal = PortalClient(config, logger)
     if not portal.wait_until_reachable():
-        logger.info("Portal %s is not reachable; skipping login.", config.portal_url)
+        logger.info("校园网门户 %s 当前不可达，先跳过登录。", config.portal_url)
         return 0
 
     result = portal.ensure_login()
     if result.success:
         logger.info("%s", result.message)
+        logger.info("如需再次确认，请打开 %s 查看是否已经在线。", config.portal_url)
         return 0
 
     logger.error("%s", result.message)
@@ -260,19 +262,28 @@ def status_command(args: argparse.Namespace) -> int:
     portal = PortalClient(config, logger)
 
     if not portal.is_reachable():
-        logger.info("Portal %s is not reachable.", config.portal_url)
+        logger.info("校园网门户 %s 当前不可达。", config.portal_url)
         return 0
 
     status = portal.get_status(portal.resolve_local_ip())
     if not status.online:
-        logger.info("Not online.")
+        logger.info("当前未在线。")
         return 0
 
-    logger.info("Online as %s on %s", status.username, status.ip)
+    logger.info("当前在线账号：%s，IP：%s", status.username, status.ip)
+    logger.info("如需再次确认，请打开 %s 查看当前在线状态。", config.portal_url)
     return 0
 
 
 def install_task_command(args: argparse.Namespace) -> int:
+    if not is_running_as_admin():
+        print(
+            "当前不是管理员模式，无法安装开机自动登录任务。"
+            "请先退出程序，然后右键使用“管理员身份运行”后再试。",
+            file=sys.stderr,
+        )
+        return 1
+
     config_path = resolve_config_path(args.config)
     if not config_path.exists():
         print("还没有找到配置文件，请先执行“首次设置”或 configure。", file=sys.stderr)
@@ -290,6 +301,14 @@ def install_task_command(args: argparse.Namespace) -> int:
 
 
 def remove_task_command(args: argparse.Namespace) -> int:
+    if not is_running_as_admin():
+        print(
+            "当前不是管理员模式，无法删除开机自动登录任务。"
+            "请先退出程序，然后右键使用“管理员身份运行”后再试。",
+            file=sys.stderr,
+        )
+        return 1
+
     try:
         remove_scheduled_task(args.task_name)
     except RuntimeError as exc:
@@ -308,7 +327,7 @@ def resolve_config_path(config_value: str | None) -> Path:
 
 def format_task_error(action: str, error: RuntimeError) -> str:
     message = re.sub(r"\s+", " ", str(error)).strip()
-    if "Access is denied" in message:
+    if "Access is denied" in message or "0x80070005" in message or "PermissionDenied" in message:
         verb = "安装" if action == "install" else "删除"
         return (
             f"无法{verb}开机自动登录任务，因为 Windows 拒绝了访问。"
@@ -341,13 +360,23 @@ def _print_menu() -> None:
 
 def _print_configure_tips(existing: bool) -> None:
     print()
+    _print_notice(
+        "重要提示",
+        [
+            "域名后缀默认是 @study，一般不要改。",
+            "密码通常就是邮箱/个人工作台密码。",
+        ],
+        color="yellow",
+    )
     print("设置说明：")
     if existing:
-        print("- 当前已经存在配置，你可以修改学号、Wi-Fi 名称，或者更新密码。")
+        print("- 当前已经存在配置，你可以修改账号、Wi-Fi 名称，或者更新密码。")
         print("- 如果密码不想改，密码那一项直接回车即可保留原密码。")
     else:
-        print("- 默认域名后缀 `@study` 通常就是对的，直接回车即可。")
+        print("- 这里填写的是学校邮箱账号，例如 `xiaoming2025`。")
+        print("- 默认域名后缀 `@study` 一般不用改，直接回车即可。")
         print("- 默认 Wi-Fi 名称是 `iLZU,LZU`，通常直接回车即可。")
+    print("- 密码通常就是邮箱/个人工作台密码。")
     print("- 输入密码时屏幕不会显示任何字符，这是正常现象，输完按回车就行。")
     print("- 配置文件只保存在你本机，密码会使用当前 Windows 用户加密。")
     print()
@@ -355,6 +384,22 @@ def _print_configure_tips(existing: bool) -> None:
 
 def _first_time_setup_flow() -> None:
     print()
+    if not is_running_as_admin():
+        _print_notice(
+            "管理员权限提醒",
+            [
+                "你当前不是管理员模式。",
+                "如果继续使用“首次设置”，后面的“安装开机自动登录任务”大概率会失败。",
+                "建议先退出程序，然后右键使用“管理员身份运行”后再回来选择 1。",
+                "如果你现在只想先保存邮箱账号和密码，也可以继续。",
+            ],
+            color="red",
+        )
+        if not _confirm("是否仍继续当前流程", default=False):
+            print("已返回主菜单。")
+            _pause()
+            return
+
     print("开始首次设置。")
     configure_code = configure_command(_configure_args())
     if configure_code != 0:
@@ -420,6 +465,31 @@ def _show_paths() -> None:
     print(f"- 日志文件: {default_log_path()}")
     print("- 配置文件里保存的是加密后的密码，不会明文显示。")
     print("- 请不要把配置文件、日志、抓包文件发到公开仓库或公开群聊。")
+
+
+def _print_notice(title: str, lines: list[str], *, color: str) -> None:
+    border = _style("=" * 18, color)
+    print(border)
+    print(_style(title, color))
+    print(border)
+    for line in lines:
+        print(_style(f"! {line}", color))
+    print()
+
+
+def _style(text: str, color: str) -> str:
+    if not sys.stdout.isatty() or os.environ.get("NO_COLOR"):
+        return text
+    codes = {
+        "red": "91",
+        "yellow": "93",
+        "green": "92",
+        "cyan": "96",
+    }
+    code = codes.get(color)
+    if not code:
+        return text
+    return f"\033[{code}m{text}\033[0m"
 
 
 def _configure_args() -> argparse.Namespace:
