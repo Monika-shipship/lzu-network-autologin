@@ -34,11 +34,38 @@ class LoginArtifacts:
 
 
 @dataclass(slots=True)
+class Challenge:
+    token: str
+    ip: str | None
+    raw: dict
+
+
+@dataclass(slots=True)
 class OnlineStatus:
     online: bool
     username: str | None
     ip: str | None
     raw: dict
+
+    @property
+    def domain(self) -> str | None:
+        value = self.raw.get("domain")
+        return str(value) if value else None
+
+    @property
+    def billing_name(self) -> str | None:
+        value = self.raw.get("billing_name")
+        return str(value) if value else None
+
+    @property
+    def products_name(self) -> str | None:
+        value = self.raw.get("products_name")
+        return str(value) if value else None
+
+    @property
+    def online_device_total(self) -> str | None:
+        value = self.raw.get("online_device_total")
+        return str(value) if value not in (None, "") else None
 
 
 @dataclass(slots=True)
@@ -267,27 +294,33 @@ class PortalClient:
         return OnlineStatus(
             online=raw.get("error") == "ok",
             username=raw.get("user_name") or raw.get("username"),
-            ip=raw.get("online_ip") or ip,
+            ip=raw.get("online_ip") or raw.get("ip") or ip,
             raw=raw,
         )
 
-    def get_challenge(self, username: str, ip: str) -> str:
+    def get_challenge(self, username: str, ip: str | None = None) -> Challenge:
         callback = self._make_callback()
+        params = {
+            "callback": callback,
+            "username": username,
+            "ac_id": self.config.ac_id,
+            "_": str(int(time.time() * 1000)),
+        }
+        if ip:
+            params["ip"] = ip
+
         raw = self._request_jsonp(
             "/cgi-bin/get_challenge",
-            {
-                "callback": callback,
-                "username": username,
-                "ip": ip,
-                "_": str(int(time.time() * 1000)),
-            },
+            params,
         )
         self.logger.debug("get_challenge response: %s", raw)
         token = raw.get("challenge")
         if not token:
             raise RuntimeError(f"Challenge request failed: {raw}")
-        self.logger.debug("Challenge token acquired, prefix=%s", token[:8])
-        return token
+        portal_ip = raw.get("client_ip") or raw.get("online_ip") or raw.get("ip") or ip
+        portal_ip = str(portal_ip) if portal_ip else None
+        self.logger.debug("Challenge token acquired, prefix=%s, portal_ip=%s", str(token)[:8], portal_ip)
+        return Challenge(token=str(token), ip=portal_ip, raw=raw)
 
     def logout(self, username: str, ip: str) -> dict:
         callback = self._make_callback()
@@ -306,14 +339,13 @@ class PortalClient:
         return raw
 
     def ensure_login(self) -> LoginResult:
-        ip = self.resolve_local_ip()
-        self.logger.debug("Resolved local IP: %s", ip)
-        status = self.get_status(ip)
+        status = self.get_status()
+        self.logger.info("门户当前状态：%s", self.describe_status(status))
         current_username = (status.username or "").split("@", 1)[0]
         if status.online and current_username == self.config.base_username:
             return LoginResult(
                 success=True,
-                message=f"当前已经在线，账号：{status.username}",
+                message=f"当前已经在线：{self.describe_status(status)}",
                 ip=status.ip,
                 raw=status.raw,
             )
@@ -331,16 +363,19 @@ class PortalClient:
 
         if status.online and self.config.logout_existing_session:
             existing_username = status.username or self.config.base_username
-            self.logger.info("检测到当前设备已有在线账号：%s，先尝试下线后再重新登录。", existing_username)
-            self.logout(existing_username, ip)
+            self.logger.info("检测到当前设备已有在线状态：%s，先尝试下线后再重新登录。", self.describe_status(status))
+            logout_ip = status.ip or self.resolve_local_ip()
+            self.logout(existing_username, logout_ip)
             time.sleep(1)
 
-        token = self.get_challenge(self.config.full_username, ip)
+        challenge = self.get_challenge(self.config.full_username, status.ip)
+        ip = challenge.ip or status.ip or self.resolve_local_ip()
+        self.logger.debug("Using portal client IP for login: %s", ip)
         artifacts = build_login_artifacts(
             username=self.config.full_username,
             password=self.config.password,
             ip=ip,
-            token=token,
+            token=challenge.token,
             ac_id=self.config.ac_id,
             enc_ver=self.config.enc_ver,
             n=self.config.n,
@@ -395,3 +430,23 @@ class PortalClient:
             except Exception as exc:
                 self.logger.debug("post-login status check failed: %s", exc)
         return LoginResult(success=success, message=message, ip=ip, raw=raw)
+
+    @staticmethod
+    def describe_status(status: OnlineStatus) -> str:
+        if not status.online:
+            return "未在线"
+
+        parts = []
+        if status.username:
+            parts.append(f"账号={status.username}")
+        if status.domain:
+            parts.append(f"domain={status.domain}")
+        if status.ip:
+            parts.append(f"IP={status.ip}")
+        if status.billing_name:
+            parts.append(f"计费={status.billing_name}")
+        if status.products_name:
+            parts.append(f"套餐={status.products_name}")
+        if status.online_device_total:
+            parts.append(f"在线设备={status.online_device_total}")
+        return "，".join(parts) if parts else "已在线"

@@ -8,8 +8,24 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 
-from .config import AppConfig, DEFAULT_WIFI_PROFILES, load_config, save_config
+from .config import (
+    AppConfig,
+    DEFAULT_AC_ID,
+    DEFAULT_CONNECT_TIMEOUT_SECONDS,
+    DEFAULT_DOMAIN,
+    DEFAULT_ENC_VER,
+    DEFAULT_LOGIN_ATTEMPTS,
+    DEFAULT_N,
+    DEFAULT_PORTAL_URL,
+    DEFAULT_PORTAL_WAIT_SECONDS,
+    DEFAULT_RETRY_INTERVAL_SECONDS,
+    DEFAULT_TYPE,
+    DEFAULT_WIFI_PROFILES,
+    load_config,
+    save_config,
+)
 from .paths import default_config_path, default_log_path
 from .portal import PortalClient
 from .tasks import build_task_action, install_scheduled_task, is_running_as_admin, remove_scheduled_task
@@ -145,7 +161,7 @@ def configure_command(args: argparse.Namespace) -> int:
         _print_configure_tips(existing is not None)
 
     username_default = args.username or (existing.username if existing else "")
-    domain_default = args.domain or (existing.domain if existing else "@study")
+    domain_default = args.domain or (existing.domain if existing else DEFAULT_DOMAIN)
     wifi_default = args.wifi or (existing.wifi_profiles if existing else list(DEFAULT_WIFI_PROFILES))
 
     username = args.username or _prompt("邮箱账号（例如 xiaoming2025）", username_default)
@@ -168,15 +184,16 @@ def configure_command(args: argparse.Namespace) -> int:
             username=username,
             password=password,
             domain=domain,
-            portal_url=existing.portal_url if existing else "http://10.10.0.166",
-            ac_id=existing.ac_id if existing else "2",
-            enc_ver=existing.enc_ver if existing else "srun_bx1",
-            n=existing.n if existing else "200",
-            type=existing.type if existing else "1",
+            portal_url=existing.portal_url if existing else DEFAULT_PORTAL_URL,
+            ac_id=existing.ac_id if existing else DEFAULT_AC_ID,
+            enc_ver=existing.enc_ver if existing else DEFAULT_ENC_VER,
+            n=existing.n if existing else DEFAULT_N,
+            type=existing.type if existing else DEFAULT_TYPE,
             wifi_profiles=wifi_profiles,
-            connect_timeout_seconds=existing.connect_timeout_seconds if existing else 20,
-            portal_wait_seconds=existing.portal_wait_seconds if existing else 45,
-            retry_interval_seconds=existing.retry_interval_seconds if existing else 3,
+            connect_timeout_seconds=existing.connect_timeout_seconds if existing else DEFAULT_CONNECT_TIMEOUT_SECONDS,
+            portal_wait_seconds=existing.portal_wait_seconds if existing else DEFAULT_PORTAL_WAIT_SECONDS,
+            retry_interval_seconds=existing.retry_interval_seconds if existing else DEFAULT_RETRY_INTERVAL_SECONDS,
+            login_attempts=existing.login_attempts if existing else DEFAULT_LOGIN_ATTEMPTS,
             logout_existing_session=existing.logout_existing_session if existing else True,
             force_switch_wifi=args.force_switch_wifi or (existing.force_switch_wifi if existing else False),
         )
@@ -194,6 +211,7 @@ def configure_command(args: argparse.Namespace) -> int:
             connect_timeout_seconds=existing.connect_timeout_seconds,
             portal_wait_seconds=existing.portal_wait_seconds,
             retry_interval_seconds=existing.retry_interval_seconds,
+            login_attempts=existing.login_attempts,
             logout_existing_session=existing.logout_existing_session,
             force_switch_wifi=args.force_switch_wifi or existing.force_switch_wifi,
         )
@@ -218,12 +236,20 @@ def run_command(args: argparse.Namespace) -> int:
     logger.debug("Config file: %s", config_path)
     config = load_config(config_path)
     logger.debug(
-        "Loaded config: username=%s, full_username=%s, domain=%s, wifi_profiles=%s, portal=%s, force_switch_wifi=%s",
+        (
+            "Loaded config: username=%s, full_username=%s, domain=%s, ac_id=%s, "
+            "wifi_profiles=%s, portal=%s, portal_wait=%ss, retry_interval=%ss, "
+            "login_attempts=%s, force_switch_wifi=%s"
+        ),
         config.base_username,
         config.full_username,
         config.domain,
+        config.ac_id,
         config.wifi_profiles,
         config.portal_url,
+        config.portal_wait_seconds,
+        config.retry_interval_seconds,
+        config.login_attempts,
         config.force_switch_wifi,
     )
     wifi = WifiManager(logger)
@@ -239,7 +265,21 @@ def run_command(args: argparse.Namespace) -> int:
         logger.info("校园网门户 %s 当前不可达，先跳过登录。", config.portal_url)
         return 0
 
-    result = portal.ensure_login()
+    result = None
+    for attempt in range(1, config.login_attempts + 1):
+        if config.login_attempts > 1:
+            logger.info("开始第 %s/%s 次门户登录检查。", attempt, config.login_attempts)
+        result = portal.ensure_login()
+        if result.success:
+            break
+        logger.warning("第 %s/%s 次门户登录未成功：%s", attempt, config.login_attempts, result.message)
+        if attempt < config.login_attempts:
+            time.sleep(config.retry_interval_seconds)
+
+    if result is None:
+        logger.error("没有执行门户登录检查。")
+        return 1
+
     if result.success:
         logger.info("%s", result.message)
         logger.info("如需再次确认，请打开 %s 查看是否已经在线。", config.portal_url)
@@ -265,12 +305,12 @@ def status_command(args: argparse.Namespace) -> int:
         logger.info("校园网门户 %s 当前不可达。", config.portal_url)
         return 0
 
-    status = portal.get_status(portal.resolve_local_ip())
+    status = portal.get_status()
     if not status.online:
         logger.info("当前未在线。")
         return 0
 
-    logger.info("当前在线账号：%s，IP：%s", status.username, status.ip)
+    logger.info("当前在线状态：%s", portal.describe_status(status))
     logger.info("如需再次确认，请打开 %s 查看当前在线状态。", config.portal_url)
     return 0
 

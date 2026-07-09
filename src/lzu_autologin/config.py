@@ -7,22 +7,33 @@ from pathlib import Path
 from .dpapi import protect_text, unprotect_text
 
 DEFAULT_WIFI_PROFILES = ["iLZU", "LZU"]
+DEFAULT_DOMAIN = "@study"
+DEFAULT_PORTAL_URL = "http://10.10.0.166"
+DEFAULT_AC_ID = "1"
+DEFAULT_ENC_VER = "srun_bx1"
+DEFAULT_N = "200"
+DEFAULT_TYPE = "1"
+DEFAULT_CONNECT_TIMEOUT_SECONDS = 20
+DEFAULT_PORTAL_WAIT_SECONDS = 45
+DEFAULT_RETRY_INTERVAL_SECONDS = 3
+DEFAULT_LOGIN_ATTEMPTS = 5
 
 
 @dataclass(slots=True)
 class AppConfig:
     username: str
     password_protected: str
-    domain: str = "@study"
-    portal_url: str = "http://10.10.0.166"
-    ac_id: str = "2"
-    enc_ver: str = "srun_bx1"
-    n: str = "200"
-    type: str = "1"
+    domain: str = DEFAULT_DOMAIN
+    portal_url: str = DEFAULT_PORTAL_URL
+    ac_id: str = DEFAULT_AC_ID
+    enc_ver: str = DEFAULT_ENC_VER
+    n: str = DEFAULT_N
+    type: str = DEFAULT_TYPE
     wifi_profiles: list[str] = field(default_factory=lambda: list(DEFAULT_WIFI_PROFILES))
-    connect_timeout_seconds: int = 20
-    portal_wait_seconds: int = 45
-    retry_interval_seconds: int = 3
+    connect_timeout_seconds: int = DEFAULT_CONNECT_TIMEOUT_SECONDS
+    portal_wait_seconds: int = DEFAULT_PORTAL_WAIT_SECONDS
+    retry_interval_seconds: int = DEFAULT_RETRY_INTERVAL_SECONDS
+    login_attempts: int = DEFAULT_LOGIN_ATTEMPTS
     logout_existing_session: bool = True
     force_switch_wifi: bool = False
 
@@ -51,16 +62,17 @@ class AppConfig:
         *,
         username: str,
         password: str,
-        domain: str = "@study",
-        portal_url: str = "http://10.10.0.166",
-        ac_id: str = "2",
-        enc_ver: str = "srun_bx1",
-        n: str = "200",
-        type: str = "1",
+        domain: str = DEFAULT_DOMAIN,
+        portal_url: str = DEFAULT_PORTAL_URL,
+        ac_id: str = DEFAULT_AC_ID,
+        enc_ver: str = DEFAULT_ENC_VER,
+        n: str = DEFAULT_N,
+        type: str = DEFAULT_TYPE,
         wifi_profiles: list[str] | None = None,
-        connect_timeout_seconds: int = 20,
-        portal_wait_seconds: int = 45,
-        retry_interval_seconds: int = 3,
+        connect_timeout_seconds: int = DEFAULT_CONNECT_TIMEOUT_SECONDS,
+        portal_wait_seconds: int = DEFAULT_PORTAL_WAIT_SECONDS,
+        retry_interval_seconds: int = DEFAULT_RETRY_INTERVAL_SECONDS,
+        login_attempts: int = DEFAULT_LOGIN_ATTEMPTS,
         logout_existing_session: bool = True,
         force_switch_wifi: bool = False,
     ) -> "AppConfig":
@@ -77,6 +89,7 @@ class AppConfig:
             connect_timeout_seconds=int(connect_timeout_seconds),
             portal_wait_seconds=int(portal_wait_seconds),
             retry_interval_seconds=int(retry_interval_seconds),
+            login_attempts=max(1, int(login_attempts)),
             logout_existing_session=bool(logout_existing_session),
             force_switch_wifi=bool(force_switch_wifi),
         )
@@ -88,16 +101,17 @@ def load_config(path: str | Path) -> AppConfig:
     return AppConfig(
         username=data["username"].strip(),
         password_protected=data["password_protected"],
-        domain=data.get("domain", "@study"),
-        portal_url=data.get("portal_url", "http://10.10.0.166").rstrip("/"),
-        ac_id=str(data.get("ac_id", "2")),
-        enc_ver=data.get("enc_ver", "srun_bx1"),
-        n=str(data.get("n", "200")),
-        type=str(data.get("type", "1")),
+        domain=data.get("domain", DEFAULT_DOMAIN),
+        portal_url=data.get("portal_url", DEFAULT_PORTAL_URL).rstrip("/"),
+        ac_id=str(data.get("ac_id", DEFAULT_AC_ID)),
+        enc_ver=data.get("enc_ver", DEFAULT_ENC_VER),
+        n=str(data.get("n", DEFAULT_N)),
+        type=str(data.get("type", DEFAULT_TYPE)),
         wifi_profiles=list(data.get("wifi_profiles", DEFAULT_WIFI_PROFILES)),
-        connect_timeout_seconds=int(data.get("connect_timeout_seconds", 20)),
-        portal_wait_seconds=int(data.get("portal_wait_seconds", 45)),
-        retry_interval_seconds=int(data.get("retry_interval_seconds", 3)),
+        connect_timeout_seconds=int(data.get("connect_timeout_seconds", DEFAULT_CONNECT_TIMEOUT_SECONDS)),
+        portal_wait_seconds=int(data.get("portal_wait_seconds", DEFAULT_PORTAL_WAIT_SECONDS)),
+        retry_interval_seconds=int(data.get("retry_interval_seconds", DEFAULT_RETRY_INTERVAL_SECONDS)),
+        login_attempts=max(1, int(data.get("login_attempts", DEFAULT_LOGIN_ATTEMPTS))),
         logout_existing_session=bool(data.get("logout_existing_session", True)),
         force_switch_wifi=bool(data.get("force_switch_wifi", False)),
     )

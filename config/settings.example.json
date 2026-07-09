@@ -3,7 +3,7 @@
   "password_protected": "",
   "domain": "@study",
   "portal_url": "http://10.10.0.166",
-  "ac_id": "2",
+  "ac_id": "1",
   "enc_ver": "srun_bx1",
   "n": "200",
   "type": "1",
@@ -14,6 +14,7 @@
   "connect_timeout_seconds": 20,
   "portal_wait_seconds": 45,
   "retry_interval_seconds": 3,
+  "login_attempts": 5,
   "logout_existing_session": true,
   "force_switch_wifi": false
 }
